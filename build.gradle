@@ -13,10 +13,10 @@ repositories {
     mavenLocal()
     maven { url = 'https://maven.createmod.net' }
     maven {
-        url = 'https://ithundxr.dev'
+        url = 'https://' + 'maven.' + 'ithundxr.dev' + '/snapshots'
         content { includeGroup 'com.tterrag.registrate' }
     }
-    maven { url = 'https://maven.tterrag.com/' } // Registrate
+    maven { url = 'https://maven.tterrag.com/' }
 }
 
 neoForge {
