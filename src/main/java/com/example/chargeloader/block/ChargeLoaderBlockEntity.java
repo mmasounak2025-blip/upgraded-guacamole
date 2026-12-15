@@ -37,23 +37,15 @@ import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
 public class ChargeLoaderBlockEntity extends KineticBlockEntity implements MenuProvider {
 public static final int MAX_CHARGES = 64;
 public static final double RANGE = 10.0;
-/** At 256 RPM, 15 charges take 200 ticks (10 s). Time is proportional to charges and inversely to RPM. /
 public static final float REFERENCE_RPM = 256.0f;
 public static final float TICKS_PER_CHARGE = 40.0f / 3.0f;
-/* Stress units per RPM (a mechanical press is 8 as well): 2048 SU at 256 RPM. */
 public static final float STRESS_IMPACT = 8.0f;
 private int targetCharges = 1;
-/**
-* Rack and mount are stored as OFFSETS from this block, not as world coordinates. When a structure is moved,
-* rebuilt or reprinted (Sable sub-levels, the Aeronautics toolgun's blueprints, ...) its absolute coordinates
-* change but the arrangement stays the same, so the links survive.
-*/
 @Nullable
 private BlockPos rackOffset;
 @Nullable
 private BlockPos mountOffset;
 private float progress;
-// runtime-only state
 private LoaderStatus status = LoaderStatus.NO_RACK;
 private int percent;
 private Analysis cached;
@@ -66,7 +58,7 @@ case 0 -> targetCharges;
 case 1 -> status.ordinal();
 case 2 -> percent;
 case 3 -> Math.round(Math.abs(getSpeed()));
-case 4 -> { // seconds per full load at the current speed, in tenths; 0 if not turning
+case 4 -> {
 float rpm = Math.abs(getSpeed());
 yield rpm < 1.0f ? 0 : Math.round(targetCharges * TICKS_PER_CHARGE / (rpm / REFERENCE_RPM) / 2.0f);
 }
@@ -83,7 +75,6 @@ return 5;
 public ChargeLoaderBlockEntity(BlockPos pos, BlockState state) {
 super(ChargeLoaderMod.CHARGE_LOADER_BE.get(), pos, state);
 }
-// ------------------------------------------------------------------ accessors
 public ContainerData getContainerData() {
 return containerData;
 }
@@ -119,13 +110,11 @@ setChanged();
 public boolean isWithinRange(BlockPos other) {
 return Vec3.atCenterOf(worldPosition).distanceToSqr(Vec3.atCenterOf(other)) <= RANGE * RANGE;
 }
-/** This machine is a heavy consumer: 8 SU per RPM, applied whenever it is connected to a network. */
 @Override
 public float calculateStressApplied() {
 this.lastStressApplied = STRESS_IMPACT;
 return STRESS_IMPACT;
 }
-// ------------------------------------------------------------------ ticking
 @Override
 public void tick() {
 super.tick();
@@ -141,7 +130,7 @@ if (a.status == LoaderStatus.READY && a.plan != null) {
 float speed = Math.abs(getSpeed());
 float required = a.plan.charges() * TICKS_PER_CHARGE;
 if (speed < 1.0f) {
-newStatus = LoaderStatus.NO_POWER; // progress is kept while stalled
+newStatus = LoaderStatus.NO_POWER;
 newPercent = Mth.clamp((int) (100f * progress / required), 0, 100);
 } else {
 newStatus = LoaderStatus.LOADING;
@@ -160,9 +149,8 @@ progress = 0;
 this.status = newStatus;
 this.percent = newPercent;
 }
-// ------------------------------------------------------------------ analysis
 private record Plan(PitchOrientedContraptionEntity entity, MountedBigCannonContraption cannon, Direction dir,
-List<BlockPos> chain, RackInventory rack, List<Integer> propellantSlots, int shellSlot) {
+List chain, RackInventory rack, List propellantSlots, int shellSlot) {
 int charges() {
 return propellantSlots.size();
 }
@@ -172,7 +160,7 @@ static Analysis of(LoaderStatus status) {
 return new Analysis(status, null);
 }
 }
-private static void take(RackInventory inv, int wanted, List<Integer> out, boolean cartridges) {
+private static void take(RackInventory inv, int wanted, List out, boolean cartridges) {
 for (int s = 0; s < inv.getSlots() && out.size() < wanted; s++) {
 ItemStack st = inv.getStackInSlot(s);
 if (st.isEmpty() || !RackInventory.isPropellant(st) || RackInventory.isCartridge(st) != cartridges) continue;
@@ -182,14 +170,12 @@ for (int k = 0; k < st.getCount() && out.size() < wanted; k++) out.add(s);
 private Analysis analyse(Level level) {
 BlockPos rackPos = rackPos();
 BlockPos mountPos = mountPos();
-// --- rack
 if (rackPos == null) return Analysis.of(LoaderStatus.NO_RACK);
 if (!level.isLoaded(rackPos)) return Analysis.of(LoaderStatus.RACK_MISSING);
 if (!isWithinRange(rackPos)) return Analysis.of(LoaderStatus.RACK_OUT_OF_RANGE);
 if (!(level.getBlockEntity(rackPos) instanceof ChargeRackBlockEntity rackBe))
 return Analysis.of(LoaderStatus.RACK_MISSING);
 RackInventory rack = rackBe.getInventory();
-// --- mount and cannon
 if (mountPos == null) return Analysis.of(LoaderStatus.NO_LINK);
 if (!level.isLoaded(mountPos)) return Analysis.of(LoaderStatus.MOUNT_MISSING);
 if (!isWithinRange(mountPos)) return Analysis.of(LoaderStatus.OUT_OF_RANGE);
@@ -202,8 +188,7 @@ return Analysis.of(LoaderStatus.NOT_BIG_CANNON);
 Direction dir = cannon.initialOrientation();
 BlockPos start = CannonAccess.startPos(cannon);
 if (start == null) return Analysis.of(LoaderStatus.NOT_BIG_CANNON);
-// Walk the barrel exactly the way Create Big Cannons does when it fires.
-List<BlockPos> chain = new ArrayList<>();
+List chain = new ArrayList<>();
 BlockPos p = start;
 while (cannon.presentBlockEntities.get(p) instanceof IBigCannonBlockEntity cbe) {
 if (!cbe.cannonBehavior().block().state().isAir()) return Analysis.of(LoaderStatus.CANNON_NOT_EMPTY);
@@ -212,15 +197,13 @@ p = p.relative(dir);
 }
 if (chain.isEmpty()) return Analysis.of(LoaderStatus.NOT_BIG_CANNON);
 int wanted = targetCharges;
-if (chain.size() < wanted + 1) return Analysis.of(LoaderStatus.BARREL_TOO_SHORT); // +1 for the shell
-// Powder charges are always used first; a big cartridge only fills what is still missing.
-List<Integer> slots = new ArrayList<>();
+if (chain.size() < wanted + 1) return Analysis.of(LoaderStatus.BARREL_TOO_SHORT);
+List slots = new ArrayList<>();
 take(rack, wanted, slots, false);
 take(rack, wanted, slots, true);
 if (slots.size() < wanted) return Analysis.of(LoaderStatus.NO_PROPELLANT);
 long cartridges = slots.stream().filter(s -> RackInventory.isCartridge(rack.getStackInSlot(s))).count();
 if (cartridges > 1) return Analysis.of(LoaderStatus.BAD_PROPELLANT);
-// In the barrel a big cartridge has to sit closest to the breech, as CBC requires.
 slots.sort((x, y) -> Boolean.compare(!RackInventory.isCartridge(rack.getStackInSlot(x)),
 !RackInventory.isCartridge(rack.getStackInSlot(y))));
 int shellSlot = -1;
@@ -237,15 +220,13 @@ if (shellBlock instanceof ProjectileBlock<?> pb && pb.getExpectedSize() != 1)
 return Analysis.of(LoaderStatus.BAD_SHELL);
 return new Analysis(LoaderStatus.READY, new Plan(entity, cannon, dir, chain, rack, slots, shellSlot));
 }
-// ------------------------------------------------------------------ loading
-/** Re-checks everything, then writes the charges and the shell into the cannon and takes them from the rack. */
 private boolean perform(Level level) {
 Analysis fresh = analyse(level);
 if (fresh.status != LoaderStatus.READY || fresh.plan == null) return false;
 Plan plan = fresh.plan;
 RackInventory rack = plan.rack();
 int n = plan.charges();
-List<StructureBlockInfo> infos = new ArrayList<>(n + 1);
+List infos = new ArrayList<>(n + 1);
 try {
 for (int i = 0; i < n; i++) {
 ItemStack st = rack.getStackInSlot(plan.propellantSlots().get(i)).copyWithCount(1);
@@ -259,12 +240,11 @@ infos.add(sm.getHandloadingInfo(shell, plan.chain().get(n), plan.dir(), level.re
 ChargeLoaderMod.LOGGER.warn("Could not turn stored items into cannon munitions", e);
 return false;
 }
-// Validate everything first so we never half-load a cannon.
 for (int i = 0; i <= n; i++) {
 IBigCannonBlockEntity cbe = (IBigCannonBlockEntity) plan.cannon().presentBlockEntities.get(plan.chain().get(i));
 if (cbe == null || !cbe.cannonBehavior().canLoadBlock(infos.get(i))) return false;
 }
-Set<BlockPos> changed = new HashSet<>();
+Set changed = new HashSet<>();
 for (int i = 0; i <= n; i++) {
 BlockPos pos = plan.chain().get(i);
 IBigCannonBlockEntity cbe = (IBigCannonBlockEntity) plan.cannon().presentBlockEntities.get(pos);
@@ -279,16 +259,21 @@ level.playSound(null, worldPosition, sound.getPlaceSound(), SoundSource.BLOCKS, 
 setChanged();
 return true;
 }
-// ------------------------------------------------------------------ saving
 @Override
 protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
 super.write(tag, registries, clientPacket);
 tag.putInt("TargetCharges", targetCharges);
 tag.putFloat("Progress", progress);
-if (rackOffset != null)
-tag.putIntArray("RackOffset", new int[] { rackOffset.getX(), rackOffset.getY(), rackOffset.getZ() });
-if (mountOffset != null)
-tag.putIntArray("MountOffset", new int[] { mountOffset.getX(), mountOffset.getY(), mountOffset.getZ() });
+if (rackOffset != null) {
+tag.putInt("RackOffsetX", rackOffset.getX());
+tag.putInt("RackOffsetY", rackOffset.getY());
+tag.putInt("RackOffsetZ", rackOffset.getZ());
+}
+if (mountOffset != null) {
+tag.putInt("MountOffsetX", mountOffset.getX());
+tag.putInt("MountOffsetY", mountOffset.getY());
+tag.putInt("MountOffsetZ", mountOffset.getZ());
+}
 }
 @Override
 protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
@@ -299,17 +284,14 @@ rackOffset = readOffset(tag, "RackOffset", "RackPos");
 mountOffset = readOffset(tag, "MountOffset", "MountPos");
 cached = null;
 }
-/** Reads an offset; older saves stored absolute positions, which are converted using this block's position. */
 @Nullable
 private BlockPos readOffset(CompoundTag tag, String key, String legacyKey) {
-if (tag.contains(key)) {
-int[] a = tag.getIntArray(key);
-if (a.length == 3) return new BlockPos(a[0], a[1], a[2]);
+if (tag.contains(key + "X") && tag.contains(key + "Y") && tag.contains(key + "Z")) {
+return new BlockPos(tag.getInt(key + "X"), tag.getInt(key + "Y"), tag.getInt(key + "Z"));
 }
 if (tag.contains(legacyKey)) return BlockPos.of(tag.getLong(legacyKey)).subtract(worldPosition);
 return null;
 }
-// ------------------------------------------------------------------ menu
 @Override
 public Component getDisplayName() {
 return Component.translatable("container.chargeloader.charge_loader");
