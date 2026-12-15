@@ -7,6 +7,7 @@ import com.simibubi.create.foundation.block.IBE;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Direction.Axis;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -20,6 +21,11 @@ public class ChargeLoaderBlock extends RotatedPillarKineticBlock implements IBE<
 
     public ChargeLoaderBlock(Properties properties) {
         super(properties);
+    }
+
+    @Override
+    public Axis getRotationAxis(BlockState state) {
+        return state.getValue(AXIS);
     }
 
     @Override
